@@ -80,12 +80,12 @@ impl Editor {
             PaletteAction::ToggleSidebar,
         );
         self.add_palette_command(
-            "Toggle git-ignored files",
-            "Show or hide files matched by .gitignore in the sidebar and pickers.",
+            "Toggle ignored files",
+            "Show or hide files matched by .gitignore or .vnexclude in the sidebar and pickers.",
             PaletteAction::ToggleGitIgnored,
         );
         self.add_palette_command(
-            "Toggle git diff lines",
+            "Toggle diff lines",
             "Show or hide added, deleted and modified line markers in the gutter.",
             PaletteAction::ToggleDiffLines,
         );
@@ -311,9 +311,9 @@ impl Editor {
         self.force_full_redraw = true;
         self.persist_display_settings();
         self.set_message(if self.sidebar.show_git_ignored {
-            "Showing git-ignored files"
+            "Showing ignored files"
         } else {
-            "Hiding git-ignored files"
+            "Hiding ignored files"
         });
     }
 
@@ -324,9 +324,9 @@ impl Editor {
         self.force_full_redraw = true;
         self.persist_display_settings();
         self.set_message(if self.sidebar.show_modified {
-            "Showing Git markers"
+            "Showing version-control markers"
         } else {
-            "Hiding Git markers"
+            "Hiding version-control markers"
         });
     }
 

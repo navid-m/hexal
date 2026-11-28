@@ -367,7 +367,7 @@ impl Sidebar {
         let generation = self.git_status_generation;
         let (sender, receiver) = mpsc::channel();
         std::thread::spawn(move || {
-            let status = git::load_git_status(&root);
+            let status = git::load_status(&root);
             let _ = sender.send(status);
         });
         self.git_status_task = Some(GitStatusTask {

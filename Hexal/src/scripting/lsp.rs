@@ -1629,7 +1629,7 @@ fn collect_files(root: &Path, limit: usize, output: &mut Vec<String>) {
         let path = entry.path();
         let name = entry.file_name();
         let name = name.to_string_lossy().to_string();
-        if name == ".git" || name == "target" || name == "node_modules" {
+        if name == ".git" || name == ".veins" || name == "target" || name == "node_modules" {
             continue;
         }
         let Ok(metadata) = fs::symlink_metadata(&path) else {

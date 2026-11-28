@@ -1,4 +1,4 @@
-//! Gutter markers for line-level Git changes.
+//! Gutter markers for line-level version-control changes.
 //!
 //! SPDX-License-Identifier: GPL-3.0-only
 //! (C) Navid Momtahen - 2026
@@ -49,7 +49,7 @@ impl Editor {
         self.load_pane_state(active);
     }
 
-    /// Queue a background recomputation of the gutter markers. `git diff` can
+    /// Queue a background recomputation of the gutter markers. A diff can
     /// be slow on Windows and large repositories, so opening a file must not
     /// wait for it.
     pub(super) fn refresh_git_diff(&mut self) {
@@ -142,11 +142,11 @@ impl Editor {
     pub(super) fn jump_to_diff_line(&mut self, forward: bool) {
         self.refresh_git_diff_blocking();
         if !self.sidebar.show_modified {
-            self.set_message("Git diff lines are hidden.");
+            self.set_message("Diff lines are hidden.");
             return;
         }
         if self.git_diff.lines.is_empty() {
-            self.set_message("No git diff lines.");
+            self.set_message("No diff lines.");
             return;
         }
         let current = self.cursor_line();
@@ -167,9 +167,9 @@ impl Editor {
         };
         let Some(target) = target else {
             self.set_message(if forward {
-                "No next git diff line."
+                "No next diff line."
             } else {
-                "No previous git diff line."
+                "No previous diff line."
             });
             return;
         };
@@ -181,7 +181,7 @@ impl Editor {
         self.preferred_column = None;
         self.snap_cursor();
         self.ensure_cursor_visible();
-        self.set_message(&format!("Git diff line {}", target + 1));
+        self.set_message(&format!("Diff line {}", target + 1));
     }
 
     pub(super) fn git_diff_marker(&self, line: usize) -> Option<(char, Style)> {

@@ -1,4 +1,7 @@
-//! Gitignore matching and workspace Git status for the sidebar.
+//! VCS ignore matching and workspace status for the sidebar.
+//!
+//! Supports both Git and veins (`vn`). The ignore walker understands
+//! `.gitignore`, `.git/info/exclude` and veins' `.vnexclude`.
 //!
 //! SPDX-License-Identifier: GPL-3.0-only
 //! (C) Navid Momtahen - 2026
@@ -12,6 +15,7 @@ const MAX_GITIGNORE_BYTES: u64 = 1024 * 1024;
 
 const BUILT_IN_IGNORED_DIRECTORIES: &[&str] = &[
     ".git",
+    ".veins",
     ".hg",
     ".svn",
     ".idea",
@@ -30,6 +34,33 @@ pub fn is_built_in_ignored_directory(name: &str) -> bool {
     BUILT_IN_IGNORED_DIRECTORIES
         .iter()
         .any(|entry| entry.eq_ignore_ascii_case(name))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Vcs {
+    Git,
+    Veins,
+}
+
+/// Find the repository containing `start`. A veins repository wins when the
+/// same directory contains both `.veins` and `.git`; otherwise the nearest
+/// repository marker is used.
+pub fn detect_vcs(start: &Path) -> Option<(Vcs, PathBuf)> {
+    let mut candidate = absolute(start);
+    loop {
+        if candidate.join(".veins").exists() {
+            return Some((Vcs::Veins, candidate));
+        }
+        if candidate.join(".git").exists() {
+            return Some((Vcs::Git, candidate));
+        }
+        let parent = candidate.parent()?;
+        if parent == candidate {
+            break;
+        }
+        candidate = parent.to_path_buf();
+    }
+    None
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -100,6 +131,7 @@ impl GitIgnore {
         };
         ignore.load_file(&root.join(".git/info/exclude"), &root);
         ignore.load_file(&root.join(".gitignore"), &root);
+        ignore.load_file(&root.join(".vnexclude"), &root);
         ignore
     }
 
@@ -111,6 +143,7 @@ impl GitIgnore {
             rules: self.rules.clone(),
         };
         copy.load_file(&directory.join(".gitignore"), directory);
+        copy.load_file(&directory.join(".vnexclude"), directory);
         copy
     }
 
@@ -434,6 +467,60 @@ pub struct GitStatus {
     pub untracked_directories: HashSet<PathBuf>,
 }
 
+/// Load workspace status from the active VCS for `root`.
+pub fn load_status(root: &Path) -> GitStatus {
+    match detect_vcs(root) {
+        Some((Vcs::Veins, repository_root)) => load_veins_status(root, &repository_root),
+        Some((Vcs::Git, _)) => load_git_status(root),
+        None => GitStatus::default(),
+    }
+}
+
+fn load_veins_status(root: &Path, repository_root: &Path) -> GitStatus {
+    let mut result = GitStatus::default();
+    let root = absolute(root);
+    let repository_root = absolute(repository_root);
+    let Some(status) = vn_output(&root, &["stat"]) else {
+        return result;
+    };
+    for line in status.lines() {
+        let bytes = line.as_bytes();
+        if bytes.len() < 3 || bytes[1] != b' ' {
+            continue;
+        }
+        let marker = bytes[0] as char;
+        if !matches!(marker, 'A' | 'M' | 'C' | 'D') {
+            continue;
+        }
+        let path_text = &line[2..];
+        if path_text.is_empty() {
+            continue;
+        }
+        let full =
+            absolute(&repository_root.join(path_text.replace('/', std::path::MAIN_SEPARATOR_STR)));
+        if !is_inside(&root, &full) && full != root {
+            continue;
+        }
+        match marker {
+            'A' => {
+                result.untracked_files.insert(full.clone());
+                add_parent_directories(&root, &full, &mut result.untracked_directories);
+            }
+            'D' => {
+                add_parent_directories(&root, &full, &mut result.modified_directories);
+            }
+            _ => {
+                result.modified_files.insert(full.clone());
+                add_parent_directories(&root, &full, &mut result.modified_directories);
+            }
+        }
+    }
+    result
+        .modified_directories
+        .retain(|path| !result.untracked_directories.contains(path));
+    result
+}
+
 pub fn load_git_status(root: &Path) -> GitStatus {
     let mut result = GitStatus::default();
     let root = absolute(root);
@@ -534,22 +621,24 @@ fn git_output(directory: &Path, arguments: &[&str]) -> Option<String> {
     Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+fn vn_output(directory: &Path, arguments: &[&str]) -> Option<String> {
+    let output = Command::new("vn")
+        .current_dir(directory)
+        .args(arguments)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
 pub fn project_root() -> PathBuf {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let mut candidate = absolute(&cwd);
-    loop {
-        if candidate.join(".git").exists() {
-            return candidate;
-        }
-        let Some(parent) = candidate.parent() else {
-            break;
-        };
-        if parent == candidate {
-            break;
-        }
-        candidate = parent.to_path_buf();
-    }
-    absolute(&cwd)
+    detect_vcs(&cwd)
+        .map(|(_, root)| root)
+        .unwrap_or_else(|| absolute(&cwd))
 }
 
 pub fn absolute(path: &Path) -> PathBuf {
@@ -619,16 +708,24 @@ pub enum GitDiffLineKind {
     Modified,
 }
 
-/// Reads zero-context Git diff hunks for a file and maps them onto the
-/// current buffer's zero-based line numbers. Uses HEAD so staged and unstaged
-/// changes are both included, then falls back to the index for files without
-/// HEAD history.
+/// Reads diff hunks for a file from the active VCS and maps them onto the
+/// current buffer's zero-based line numbers.
 pub fn load_diff_lines(path: &Path, line_count: usize) -> BTreeMap<usize, GitDiffLineKind> {
-    let mut result = BTreeMap::new();
     if line_count == 0 {
-        return result;
+        return BTreeMap::new();
     }
     let full = absolute(path);
+    match detect_vcs(&full) {
+        Some((Vcs::Veins, _)) => load_veins_diff_lines(&full, line_count),
+        _ => load_git_diff_lines(&full, line_count),
+    }
+}
+
+/// Git uses `--unified=0`, so each hunk header describes exactly the changed
+/// lines. Uses HEAD so staged and unstaged changes are both included, then
+/// falls back to the index for files without HEAD history.
+fn load_git_diff_lines(full: &Path, line_count: usize) -> BTreeMap<usize, GitDiffLineKind> {
+    let mut result = BTreeMap::new();
     let Some(directory) = full.parent() else {
         return result;
     };
@@ -642,6 +739,32 @@ pub fn load_diff_lines(path: &Path, line_count: usize) -> BTreeMap<usize, GitDif
         parse_diff_lines(&output, line_count, &mut result);
     }
     result
+}
+
+fn load_veins_diff_lines(full: &Path, line_count: usize) -> BTreeMap<usize, GitDiffLineKind> {
+    let mut result = BTreeMap::new();
+    let Some(directory) = full.parent() else {
+        return result;
+    };
+    if let Some(output) = run_vn_diff(directory, full) {
+        parse_vn_diff_lines(&output, line_count, &mut result);
+    }
+    result
+}
+
+fn run_vn_diff(directory: &Path, full: &Path) -> Option<String> {
+    let output = Command::new("vn")
+        .current_dir(directory)
+        .args(["diff", "-a", "--"])
+        .arg(full)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 fn run_diff(directory: &Path, file_name: &str, use_head: bool) -> Option<String> {
@@ -704,6 +827,99 @@ fn parse_diff_lines(
             if target < line_count {
                 result.insert(target, kind);
             }
+        }
+    }
+}
+
+/// Veins prints unified hunks with three lines of context. Walk each hunk and
+/// translate its removed/added blocks into gutter markers.
+fn parse_vn_diff_lines(
+    output: &str,
+    line_count: usize,
+    result: &mut BTreeMap<usize, GitDiffLineKind>,
+) {
+    let lines: Vec<&str> = output.lines().collect();
+    let mut index = 0usize;
+    while index < lines.len() {
+        let Some(rest) = lines[index].strip_prefix("@@ ") else {
+            index += 1;
+            continue;
+        };
+        let Some(plus) = rest.find(" +") else {
+            index += 1;
+            continue;
+        };
+        let new = rest[plus + 2..]
+            .split([' ', '@'])
+            .next()
+            .unwrap_or_default();
+        let (new_start, new_count) = parse_range(new);
+        // With no lines on the new side, veins prints the zero-based insertion
+        // point; otherwise the range is one-based like Git.
+        let mut new_line = if new_count == 0 {
+            new_start
+        } else {
+            new_start.saturating_sub(1)
+        };
+        index += 1;
+        let start = index;
+        while index < lines.len() && !lines[index].starts_with("@@ ") {
+            index += 1;
+        }
+        apply_vn_hunk(&lines[start..index], line_count, &mut new_line, result);
+    }
+}
+
+fn apply_vn_hunk(
+    lines: &[&str],
+    line_count: usize,
+    new_line: &mut usize,
+    result: &mut BTreeMap<usize, GitDiffLineKind>,
+) {
+    let mut index = 0usize;
+    while index < lines.len() {
+        let line = lines[index];
+        if line.starts_with('\\') {
+            index += 1;
+        } else if line.starts_with(' ') {
+            *new_line += 1;
+            index += 1;
+        } else if line.starts_with('-') {
+            let removed_start = index;
+            while index < lines.len() && lines[index].starts_with('-') {
+                index += 1;
+            }
+            let removed = index - removed_start;
+            let added_start = index;
+            while index < lines.len() && lines[index].starts_with('+') {
+                index += 1;
+            }
+            let added = index - added_start;
+            if added > 0 {
+                for offset in 0..added {
+                    let target = *new_line + offset;
+                    if target < line_count {
+                        let kind = if offset < removed {
+                            GitDiffLineKind::Modified
+                        } else {
+                            GitDiffLineKind::Added
+                        };
+                        result.insert(target, kind);
+                    }
+                }
+                *new_line += added;
+            } else if removed > 0 {
+                let target = new_line.saturating_sub(1).min(line_count.saturating_sub(1));
+                result.insert(target, GitDiffLineKind::Deleted);
+            }
+        } else if line.starts_with('+') {
+            if *new_line < line_count {
+                result.insert(*new_line, GitDiffLineKind::Added);
+            }
+            *new_line += 1;
+            index += 1;
+        } else {
+            index += 1;
         }
     }
 }
@@ -1041,6 +1257,81 @@ mod tests {
         let lines = load_diff_lines(&file, 3);
         assert_eq!(lines.get(&1), Some(&GitDiffLineKind::Modified));
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn loads_status_and_line_markers_from_a_veins_repository() {
+        if Command::new("vn").arg("version").output().is_err() {
+            return;
+        }
+        let root =
+            std::env::temp_dir().join(format!("hexal-veins-diff-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let run = |arguments: &[&str]| {
+            assert!(Command::new("vn")
+                .current_dir(&root)
+                .args(arguments)
+                .output()
+                .unwrap()
+                .status
+                .success());
+        };
+        run(&["init"]);
+        let file = root.join("sample.txt");
+        fs::write(&file, b"one\ntwo\nthree\n").unwrap();
+        run(&["go", "-m", "initial"]);
+        fs::write(&file, b"one\nchanged\nthree\n").unwrap();
+
+        let status = load_status(&root);
+        assert!(status.modified_files.contains(&file));
+        let lines = load_diff_lines(&file, 3);
+        assert_eq!(lines.get(&1), Some(&GitDiffLineKind::Modified));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn parses_veins_diff_with_context() {
+        let output = "\
+--- a/sample.txt
++++ b/sample.txt
+@@ -1,4 +1,4 @@
+ one
+-two
++changed
+ three
+ four
+@@ -8,2 +8,3 @@
+ eight
++nine
+ ten
+@@ -20,2 +20,0 @@
+-gone
+-gone2
+";
+        let mut lines = BTreeMap::new();
+        parse_vn_diff_lines(output, 30, &mut lines);
+        assert_eq!(lines.get(&1), Some(&GitDiffLineKind::Modified));
+        assert_eq!(lines.get(&8), Some(&GitDiffLineKind::Added));
+        assert_eq!(lines.get(&19), Some(&GitDiffLineKind::Deleted));
+    }
+
+    #[test]
+    fn veins_excludes_are_loaded() {
+        let root =
+            std::env::temp_dir().join(format!("hexal-vnexclude-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join(".veins")).unwrap();
+        fs::write(root.join(".vnexclude"), b"secret.txt\nlogs/\n").unwrap();
+        fs::write(root.join("visible.txt"), b"visible\n").unwrap();
+
+        let ignore = GitIgnore::new(&root);
+        assert!(ignore.is_ignored(&root.join("secret.txt"), false));
+        assert!(ignore.is_ignored(&root.join("logs/debug.txt"), false));
+        assert!(!ignore.is_ignored(&root.join("visible.txt"), false));
+        assert!(is_built_in_ignored_directory(".veins"));
+
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -331,6 +331,7 @@ mod bench {
                     if matches!(
                         name,
                         ".git"
+                            | ".veins"
                             | ".hg"
                             | ".svn"
                             | "target"
