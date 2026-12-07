@@ -1,0 +1,87 @@
+{
+  "id": "haze",
+  "name": "haze",
+  "extensions": [".hz"],
+  "keywords": [
+    "use",
+    "as",
+    "const",
+    "contract",
+    "decreases",
+    "extern",
+    "fn",
+    "impl",
+    "enum",
+    "interface",
+    "invariant",
+    "old",
+    "post",
+    "pre",
+    "pure",
+    "pub",
+    "type",
+    "var",
+    "trait",
+    "test",
+    "assert"
+  ],
+  "controlStatements": [
+    "break",
+    "continue",
+    "else",
+    "elif",
+    "for",
+    "if",
+    "in",
+    "is",
+    "not",
+    "match",
+    "return"
+  ],
+  "types": [
+    "bool",
+    "f32",
+    "f64",
+    "i8",
+    "i16",
+    "i32",
+    "i64",
+    "List",
+    "Map",
+    "Option",
+    "Result",
+    "Some",
+    "Error",
+    "Success",
+    "None",
+    "Never",
+    "Self",
+    "str",
+    "u8",
+    "u16",
+    "u32",
+    "u64",
+    "unit"
+  ],
+  "constants": ["true", "false", "self"],
+  "comments": {
+    "line": "//"
+  },
+  "strings": {
+    "quoteCharacters": ["\""],
+    "escapeCharacter": "\\"
+  },
+  "numbers": true,
+  "formatter": {
+    "command": "haze",
+    "arguments": ["fmt", "-stdin"],
+    "input": "stdin",
+    "output": "stdout"
+  },
+  "fallbackLsp": {
+    "name": "haze",
+    "command": "haze",
+    "arguments": ["lsp"],
+    "languageId": "haze"
+  }
+}
