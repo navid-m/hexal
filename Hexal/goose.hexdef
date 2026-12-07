@@ -1,0 +1,83 @@
+{
+  "id": "goose",
+  "name": "Goose",
+  "extensions": [".goose"],
+  "keywords": [
+    "namespace",
+    "import",
+    "struct",
+    "enum",
+    "type",
+    "fn",
+    "extern",
+    "export",
+    "root",
+    "inline",
+    "checkfree",
+    "deprecated",
+    "reusable",
+    "let",
+    "var",
+    "const",
+    "linear",
+    "thread",
+    "worker"
+  ],
+  "controlStatements": [
+    "if",
+    "else",
+    "while",
+    "for",
+    "in",
+    "upto",
+    "match",
+    "return",
+    "from",
+    "break",
+    "continue",
+    "loop",
+    "guard",
+    "defer",
+    "as"
+  ],
+  "types": [
+    "bool",
+    "varint",
+    "i8",
+    "i16",
+    "i32",
+    "i64",
+    "u8",
+    "u16",
+    "u32",
+    "u64",
+    "f32",
+    "f64"
+  ],
+  "constants": ["true", "false", "null", "self"],
+  "comments": {
+    "line": "//",
+    "block": {
+      "start": "/*",
+      "end": "*/",
+      "nested": true
+    }
+  },
+  "strings": {
+    "quoteCharacters": ["\"", "'"],
+    "escapeCharacter": "\\"
+  },
+  "numbers": true,
+  "formatter": {
+    "command": "goose",
+    "arguments": ["fmt", "-"],
+    "input": "stdin",
+    "output": "stdout"
+  },
+  "fallbackLsp": {
+    "name": "goose",
+    "command": "goose",
+    "arguments": ["lsp"],
+    "languageId": "goose"
+  }
+}
