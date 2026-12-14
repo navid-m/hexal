@@ -36,7 +36,15 @@
     "type",
     "use",
     "var",
-    "where"
+    "where",
+    "pro",
+    "group",
+    "state",
+    "link",
+    "run",
+    "check",
+    "recv",
+    "send"
   ],
   "controlStatements": [
     "assert",
@@ -56,7 +64,13 @@
     "task",
     "pass",
     "defer",
-    "while"
+    "on",
+    "after",
+    "hold",
+    "ignore",
+    "closed",
+    "go",
+    "stop"
   ],
   "types": [
     "bool",
@@ -107,7 +121,7 @@
   "unindentBefore": ["elif", "else"],
   "formatter": {
     "command": "ocelot",
-    "arguments": ["fmt", "{file}", "-o", "-"],
+    "arguments": ["fmt", "-"],
     "input": "stdin",
     "output": "stdout"
   },
